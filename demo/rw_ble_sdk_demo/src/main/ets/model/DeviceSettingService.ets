@@ -277,6 +277,14 @@ export class DeviceSettingService {
   }
 
   static async setInput(id: string, text: string): Promise<string> {
+    if (id === 'customText') {
+      const durationMatch = text.match(/^\s*([A-Za-z0-9]{1,5})\s*[,，]?\s*(\d{1,3})?\s*$/)
+      if (!durationMatch) throw new Error('格式：内容[ 时长]，如 A627,5')
+      const content = durationMatch[1]
+      const duration = durationMatch[2] ? Math.max(1, Math.min(255, Number(durationMatch[2]))) : 5
+      await RwBleSdk.showCustomText(content, duration)
+      return `上次显示：${content} ${duration}s`
+    }
     if (id === 'customerModel') {
       await RwBleSdk.setCustomerModel(text)
       return DeviceSettingService.get(id)

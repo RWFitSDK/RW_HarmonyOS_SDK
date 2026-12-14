@@ -34,6 +34,8 @@ export class DevicePresentation {
       case 'ppgSampleRate': return menu.isSupportPpgSampleRate === true
       case 'customerModel': return menu.isSupportCustomerModel === true
       case 'muslimCountClean': return menu.isMuslimCountData === true
+      case 'compositeMeasurement': return menu.isSupportCompositeMeasurement === true
+      case 'customText': return menu.isSupportCustomTextDisplay === true
       default: return false
     }
   }
@@ -50,7 +52,8 @@ export class DevicePresentation {
   }
 
   static hasNewSettings(menu: SupportMenuBean | null): boolean {
-    const ids: string[] = ['vibrationControl', 'customNumber', 'countControl', 'ppgSampleRate', 'customerModel', 'muslimCountClean']
+    const ids: string[] = ['vibrationControl', 'customNumber', 'countControl', 'ppgSampleRate', 'customerModel', 'muslimCountClean',
+      'compositeMeasurement', 'customText']
     return ids.some((id: string) => DevicePresentation.supports(id, menu))
   }
 }

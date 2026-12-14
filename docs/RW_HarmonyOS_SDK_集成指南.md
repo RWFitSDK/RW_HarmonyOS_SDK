@@ -251,9 +251,15 @@ function normalize(value?: string): string {
 
 ##### 3.1.6 设备功能配置表
 
->  [!IMPORTANT]
+> [!IMPORTANT]
 >
-> 因设备型号多, 支持的功能不同,所以引入功能表信息,可查询设备功能支持情况. 具体参考 SupportMenuBean 类. 可根据业务自行保存功能表内容.
+> 功能表是设备能力说明，不是功能开关。功能支持标志为 `true` 表示支持，`false` 表示不支持。
+>
+> 修改 `SupportMenuBean` 属性或调用 SDK 设置接口，都不能让设备获得原本不支持的功能。SDK 接口只能控制设备已经支持的功能。
+>
+> 如需增加功能支持，须确认是否可通过适配固件升级实现；涉及硬件能力时，需更换支持该功能的设备型号。
+
+可根据业务需要保存功能表；更换设备或升级固件后，应重新获取。
 
 `onRingDidFunctionMenu(menu: SupportMenuBean)`
 
@@ -264,7 +270,7 @@ SupportMenuBean 属性定义:
 | SupportMenuBean属性         | 说明                     |
 | --------------------------- | ------------------------ |
 | name/mac/uuid               | 当前设备名称、真实MAC与连接标识 |
-| isPushMsgEnableSwitch       | 是否启用消息控制开关     |
+| isPushMsgEnableSwitch       | 是否支持消息推送开关     |
 | isAlarm                     | 是否支持闹钟             |
 | isBrightScreenSleepTime     | 是否支持屏幕睡眠时间设置 |
 | isBrightScreenTime          | 是否支持亮屏时长         |
@@ -310,6 +316,8 @@ SupportMenuBean 属性定义:
 | isSupportCustomNumberDisplay | 是否支持自定义数字显示（3.2.1.32） |
 | isSupportCountControl       | 是否支持计数识别开关与状态查询（3.2.1.33） |
 | isSupportCustomerModel      | 是否支持客户型号设置与获取（3.2.1.34） |
+| isSupportCustomTextDisplay | 是否支持字符显示与时长设置（3.2.1.35） |
+| isSupportCompositeMeasurement | 是否支持综合检测（3.2.2.1） |
 | isSupportPpgSampleRate      | 是否支持PPG采样率设置与获取（3.2.5.4） |
 
 
@@ -1457,7 +1465,29 @@ number 为需要显示的数字，范围 0～9999。
 
 
 
-##### 3.2.2.1 实时检测-单次健康检测 controlOpen
+
+##### 3.2.1.35 字符显示与时长设置 showCustomText
+
+> 功能配置表属性：`isSupportCustomTextDisplay`。显示英文字母、数字或混合内容，并设置显示时长（1～255 秒）；再次调用时更新内容并重新计时。
+
+方法说明：
+
+`RwBleSdk.showCustomText(text: string, durationSeconds: number): Promise<void>`
+
+| 参数 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| text | string | 显示内容，最多5个英文字母或数字；超出取前5个，不可为空 |
+| durationSeconds | number | 显示时长，单位秒；小于1按1处理，大于255按255处理 |
+
+Promise 在设备接受指令后完成，不等待显示结束。
+
+```typescript
+if (RwBleSdk.getSupportMenu()?.isSupportCustomTextDisplay) {
+  RwBleSdk.showCustomText('A627', 5).then(() => console.info('字符显示设置成功'))
+}
+```
+
+##### 3.2.2.0 实时检测-单项检测 controlOpen
 
 > 单次健康检测会话开关(协议2.3.1): 一次调用返回完整测量周期
 > **onStarted(开始确认) → onData(实时值多帧) → onFinished(结束回调, 含失败与超时)**。
@@ -1494,7 +1524,7 @@ HealthMeasurementResult 说明:
 | --------- | ------- | ------------------------------- |
 | dataType  | number  | 检测类型全值                     |
 | success   | boolean | 是否正常结束(设备结束帧)         |
-| errorCode | number  | 失败码: -1 指令失败/断连, -2 超时 |
+| errorCode | number  | 失败码: -1 指令失败/断连, -2 超时, 9 未佩戴 |
 
 调用示例:
 
@@ -1511,6 +1541,46 @@ RwBleSdk.controlOpen(0, 0x0503, { onStarted: () => {}, onData: () => {}, onFinis
 ```
 
 
+
+##### 3.2.2.1 实时检测-综合检测 controlCompositeMeasurement
+
+> 功能配置表属性：`isSupportCompositeMeasurement`。一轮检测可返回心率、HRV、压力、血压、体温、血糖（不含血氧），以设备实际返回的项目为准。综合检测与单项检测不能同时进行。
+
+方法说明：
+
+`RwBleSdk.controlCompositeMeasurement(type: number, callback: CompositeMeasurementCallback): void`
+
+| 参数/回调 | 说明 |
+| --------- | ---- |
+| type | `1` 开始；`0` 停止 |
+| onStarted() | 设备已确认开始检测 |
+| onData(items) | `CompositeHealthItemBean[]`，一次返回本次上报的全部检测项目 |
+| onFinished(result) | 整轮检测结束或失败：`result.dataType` 为 `0x051F`，未佩戴时 `result.errorCode=MEASUREMENT_ERROR_NOT_WORN`（9） |
+
+CompositeHealthItemBean 字段：
+
+| 字段 | 类型 | 说明 |
+| ---- | ---- | ---- |
+| dataType | number | 检测类型全值，如 0x0503 心率 |
+| timestamp | number | Unix 秒时间戳，同一次上报各项共用 |
+| value | number | 对应项目数值；血压为收缩压 |
+| extraValue | number | 血压为舒张压；其他项目为 0 |
+
+调用示例：
+
+```typescript
+RwBleSdk.controlCompositeMeasurement(1, {
+  onStarted: () => console.info('综合检测已开始'),
+  onData: (items) => items.forEach((item) => console.info(`type=${item.dataType} value=${item.value}`)),
+  onFinished: (result) => {
+    if (result.errorCode === MEASUREMENT_ERROR_NOT_WORN) console.info('未佩戴，请佩戴后重试')
+    else console.info(`综合检测结束 success=${result.success}`)
+  }
+})
+
+// 停止：结果仍经开始时的 onFinished 返回
+RwBleSdk.controlCompositeMeasurement(0, { onStarted: () => {}, onData: () => {}, onFinished: () => {} })
+```
 
 ##### 3.2.2.2 全天检测-设置健康数据全天监听
 
@@ -1668,8 +1738,11 @@ RwBleSdk.syncHealthDataByType(RingHealthType.STEP, syncCallback)
 
 2. 睡眠数据 `onSyncSleep(data: SleepSyncBean[])`
 
+   每段完整的夜睡或小睡分别返回一条记录，可包含多天数据。小睡需设备固件支持。
+
    ```typescript
    interface SleepSyncBean {
+     sleepCategory?: number // 0夜睡、1小睡（如午睡）
      timestamp: number      // 本次睡眠结束时间戳 秒(s)
      time: number           // 与timestamp一致
      totalSleepTime: number // 总时长 分钟
@@ -2132,7 +2205,7 @@ try {
 | 字段 | 类型   | 说明 |
 | ---- | ------ | ---- |
 | time | number | Unix时间戳, 单位秒(s) |
-| mode | number | 睡眠状态: 17=睡眠开始, 34=睡眠结束, 1=深睡, 2=浅睡, 3=清醒, 4=REM |
+| mode | number | 睡眠状态: 17=夜睡开始, 18=小睡开始, 34=睡眠结束, 1=深睡, 2=浅睡, 3=清醒, 4=REM |
 
 调用示例:
 
@@ -2263,6 +2336,17 @@ RwBleSdk.recordRealtimeControl(true).then((state) => console.info(`state=${state
 
 
 ## SDK修订记录
+
+**v2.0.0_20261212** (2026.12.12)
+
+- 新增 Nordic 固件升级支持。
+
+**v2.0.0_20261105** (2026.11.05)
+
+- 新增综合检测 `controlCompositeMeasurement`(3.2.2.1)，一次获取心率/HRV/压力/血压/体温/血糖多项数据，功能表新增 `isSupportCompositeMeasurement`；结束通知携带检测结果码，未佩戴时 `errorCode=MEASUREMENT_ERROR_NOT_WORN`
+- 新增字符显示与时长设置 `showCustomText`(3.2.1.35)，功能表新增 `isSupportCustomTextDisplay`
+- 修复设备信息中客户型号 `customerModel` 读取偏移(与 Android/iOS/小程序对齐)
+- 新增小睡数据支持，睡眠记录新增 `sleepCategory` 区分夜睡与小睡（3.2.2.4）
 
 **v2.0.0_20261028** (2026.10.28)
 

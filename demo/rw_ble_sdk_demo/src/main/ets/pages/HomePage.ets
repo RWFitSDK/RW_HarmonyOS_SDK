@@ -29,6 +29,7 @@ import {
 import { SavedDeviceStore } from '../model/SavedDeviceStore';
 import { DeviceSettingService } from '../model/DeviceSettingService';
 import { DevicePresentation } from '../model/DevicePresentation';
+import { CompositeMeasurementPresentation } from '../model/CompositeMeasurementPresentation';
 import { SettingInputDialog } from '../components/SettingInputDialog';
 
 interface HealthDisplayRecord {
@@ -69,6 +70,8 @@ struct HomePage {
   @State private customerModelText: string = ''
   @State private countControlText: string = ''
   @State private customNumberText: string = ''
+  @State private customTextText: string = ''
+  @State private compositeMeasurementText: string = ''
 
   private initialized: boolean = false
   private pageActive: boolean = false
@@ -349,15 +352,15 @@ struct HomePage {
         Column() {
           this.PowerInfoRow()
           this.DividerLine()
-          this.InfoRow('设备型号', '', this.modelText, () => {})
+          this.InfoRow('设备型号', '', () => this.modelText, () => {})
           this.DividerLine()
-          this.InfoRow('固件版本', '', this.firmwareText, () => {})
+          this.InfoRow('固件版本', '', () => this.firmwareText, () => {})
           this.DividerLine()
           this.DeviceIdentifierRow('MAC', this.savedDevice?.mac ?? '未从广播获取')
           this.DividerLine()
           this.DeviceIdentifierRow('deviceId', this.savedDevice?.deviceId ?? '未获取')
           this.DividerLine()
-          this.InfoRow('固件升级', '选择厂家提供的 .bin 文件', this.connected ? '可操作' : '需连接', () => this.goFirmwareUpgrade())
+          this.InfoRow('固件升级', '选择厂家提供的 .bin 或 .zip 文件', () => this.connected ? '可操作' : '需连接', () => this.goFirmwareUpgrade())
         }
         .cardStyle()
 
@@ -410,6 +413,12 @@ struct HomePage {
             }
             if (DevicePresentation.supports('muslimCountClean', this.menu)) {
               this.SupportedFeatureRow('muslimCountClean', '零', '赞念计数清零', '清零设备当前赞念计数')
+            }
+            if (DevicePresentation.supports('compositeMeasurement', this.menu)) {
+              this.SupportedFeatureRow('compositeMeasurement', '综', '综合检测', '一轮检测多项健康数据')
+            }
+            if (DevicePresentation.supports('customText', this.menu)) {
+              this.SupportedFeatureRow('customText', '字', '字符显示', '输入内容与时长并显示')
             }
             if (this.menu?.isSupportUnitSetting === true) this.SupportedFeatureRow('measureUnit', '制', '单位设置', '切换公制或英制')
             if (this.menu?.isSupportFallDetect === true) this.SupportedFeatureRow('fallDetect', '落', '跌落提醒', '开启或关闭跌落检测')
@@ -583,7 +592,7 @@ struct HomePage {
   }
 
   @Builder
-  private InfoRow(title: string, subtitle: string, value: string, action: () => void) {
+  private InfoRow(title: string, subtitle: string, getValue: () => string, action: () => void) {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
         Text(title).fontSize(16).fontColor('#1C2823')
@@ -591,7 +600,7 @@ struct HomePage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Text(value).fontSize(13).fontColor(title === '固件升级' ? '#0C9568' : '#66716C').maxLines(1)
+      Text(getValue()).fontSize(13).fontColor(title === '固件升级' ? '#0C9568' : '#66716C').maxLines(1)
       if (title === '设备电量' || title === '固件升级') Text('›').fontSize(24).fontColor('#BDC5C1')
     }
     .width('100%')
@@ -635,12 +644,17 @@ struct HomePage {
         .textAlign(TextAlign.Center).width(40).height(40).backgroundColor('#EDF6F2').borderRadius(12)
       Column({ space: 4 }) {
         Text(title).fontSize(16).fontColor('#1C2823')
-        Text(subtitle).fontSize(12).fontColor('#929C97')
+        if (settingId === 'compositeMeasurement') {
+          Text(this.featureValue(settingId, '点击开始检测')).fontSize(14).fontColor('#0C9568')
+            .width('100%')
+        } else {
+          Text(subtitle).fontSize(12).fontColor('#929C97')
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       // 在 Text 的更新作用域内读取 @State，不把动态结果按值传过多层 @Builder。
-      if (value.length > 0 || settingId.length > 0) {
+      if (settingId !== 'compositeMeasurement' && (value.length > 0 || settingId.length > 0)) {
         Text(this.featureValue(settingId, value)).fontSize(12).fontColor('#0C9568')
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -664,6 +678,8 @@ struct HomePage {
       case 'customerModel': return this.customerModelText || fallback
       case 'countControl': return this.countControlText || fallback
       case 'customNumber': return this.customNumberText || fallback
+      case 'customText': return this.customTextText || fallback
+      case 'compositeMeasurement': return this.compositeMeasurementText || fallback
       default: return fallback
     }
   }
@@ -1144,6 +1160,10 @@ struct HomePage {
 
   private async openFeatureMenu(id: string, title: string): Promise<void> {
     if (!this.connected) { this.showToast('请先连接设备'); return }
+    if (id === 'compositeMeasurement') {
+      this.openCompositeMeasurement()
+      return
+    }
     if (id === 'muslimCountClean') {
       this.clearMuslimCount()
       return
@@ -1166,8 +1186,48 @@ struct HomePage {
     if (selected === 1) await this.getFeature(id, title)
   }
 
+  private openCompositeMeasurement(): void {
+    this.getUIContext().getPromptAction().showActionMenu({
+      title: '综合检测',
+      buttons: [{ text: '开始综合检测', color: '#0C9B6C' }, { text: '停止综合检测', color: '#D9483B' }]
+    }).then((result: promptAction.ActionMenuSuccessResponse) => {
+      this.runCompositeMeasurement(result.index)
+    }).catch(() => {})
+  }
+
+  private async runCompositeMeasurement(index: number): Promise<void> {
+    const deviceId = this.savedDevice?.deviceId ?? ''
+    if (index === 1) {
+      try {
+        RwBleSdk.controlCompositeMeasurement(0, { onStarted: () => {}, onData: () => {},
+          onFinished: (r) => console.info(`[RWSDK Demo] composite stop finished=${r.success}`) })
+        this.showToast('停止指令已发送')
+      } catch (e) { this.showToast(`停止失败: ${e instanceof Error ? e.message : String(e)}`) }
+      return
+    }
+    console.info('[RWSDK Demo] composite measurement start')
+    let values = ''
+    this.compositeMeasurementText = '检测中'
+    RwBleSdk.controlCompositeMeasurement(1, {
+      onStarted: () => console.info('[RWSDK Demo] composite started'),
+      onData: (items) => {
+        if (!this.isCurrentTarget(deviceId)) return
+        values = CompositeMeasurementPresentation.format(items)
+        console.info(`[RWSDK Demo] composite packet(${items.length}) ${values}`)
+        this.compositeMeasurementText = values.length > 0 ? `检测中\n${values}` : '检测中'
+      },
+      onFinished: (result) => {
+        console.info(`[RWSDK Demo] composite finished success=${result.success} error=${result.errorCode}`)
+        if (!this.isCurrentTarget(deviceId)) return
+        const status = result.errorCode === 9 ? '未佩戴' : (result.success ? '已完成' : '失败')
+        this.compositeMeasurementText = values.length > 0 ? `${status}\n${values}` : status
+        this.showToast(result.errorCode === 9 ? '未佩戴，请佩戴后重试' : (result.success ? '综合检测完成' : '综合检测失败'))
+      }
+    })
+  }
+
   private openFeaturePicker(id: string, title: string): void {
-    if (id === 'ppgSampleRate' || id === 'customerModel' || id === 'customNumber') {
+    if (id === 'ppgSampleRate' || id === 'customerModel' || id === 'customNumber' || id === 'customText') {
       this.openInputSetting(id, title)
       return
     }
@@ -1249,6 +1309,8 @@ struct HomePage {
     this.customerModelText = ''
     this.countControlText = ''
     this.customNumberText = ''
+    this.customTextText = ''
+    this.compositeMeasurementText = ''
     this.inputDialog?.close()
   }
 
@@ -1258,6 +1320,8 @@ struct HomePage {
       case 'customerModel': this.customerModelText = value; break
       case 'countControl': this.countControlText = value; break
       case 'customNumber': this.customNumberText = value; break
+      case 'customText': this.customTextText = value; break
+      case 'compositeMeasurement': this.compositeMeasurementText = value; break
       default: return
     }
     console.info(`[RWSDK Demo] ${id} cell value=${value}`)
@@ -1269,9 +1333,10 @@ struct HomePage {
     this.inputDialog = new CustomDialogController({
       builder: SettingInputDialog({
         title,
-        hint: id === 'customerModel' ? '最多8个英文字母或数字' : (id === 'customNumber' ? '0～9999，例如627' : '采样率(Hz)，例如100或200'),
+        hint: id === 'customerModel' ? '最多8个英文字母或数字' : (id === 'customNumber' ? '0～9999，例如627'
+          : (id === 'customText' ? '内容[ 时长秒]，如 A627,5' : '采样率(Hz)，例如100或200')),
         initialValue: id === 'ppgSampleRate' ? '100' : '',
-        numeric: id !== 'customerModel',
+        numeric: id !== 'customerModel' && id !== 'customText',
         onConfirm: (text: string): void => { this.setInputSetting(id, text, deviceId) }
       }),
       autoCancel: true,
