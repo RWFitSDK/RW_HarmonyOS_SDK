@@ -2337,6 +2337,10 @@ RwBleSdk.recordRealtimeControl(true).then((state) => console.info(`state=${state
 
 ## SDK修订记录
 
+**v2.0.0_20261215** (2026.12.15)
+
+- 兼容新型号产品。
+
 **v2.0.0_20261212** (2026.12.12)
 
 - 新增 Nordic 固件升级支持。
